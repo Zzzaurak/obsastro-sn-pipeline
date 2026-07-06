@@ -168,17 +168,19 @@ def measurement_record_from_preview(preview: LinePreview, *, qc_flag: str, note:
     return record
 
 
-def build_plotly_profile_figure(preview: LinePreview):
+def build_plotly_profile_figure(preview: LinePreview, *, dark_mode: bool = False):
     profile = preview.profile
     result = preview.result
     wave = np.asarray(profile.get("wave", []), dtype=float)
+    pew_fill = "rgba(255, 196, 87, 0.30)" if dark_mode else "rgba(92, 45, 145, 0.18)"
+    label_bg = "rgba(0, 0, 0, 0.55)" if dark_mode else "rgba(255, 255, 255, 0.75)"
     fig = make_subplots(
         rows=2,
         cols=1,
         shared_xaxes=True,
         vertical_spacing=0.08,
         row_heights=[0.52, 0.48],
-        subplot_titles=("Local flux and continuum", "Continuum-normalized absorption"),
+        subplot_titles=("Local flux and continuum<br><br>", "Continuum-normalized absorption<br><br>"),
     )
     fig.add_trace(go.Scatter(x=wave, y=profile.get("raw_flux", []), mode="lines", name="raw flux", line={"color": "#9aa0a6", "width": 1}), row=1, col=1)
     fig.add_trace(go.Scatter(x=wave, y=profile.get("smooth", []), mode="lines", name="smoothed flux", line={"color": "#111111", "width": 1.4}), row=1, col=1)
@@ -193,7 +195,7 @@ def build_plotly_profile_figure(preview: LinePreview):
                 mode="lines",
                 name="pEW area",
                 line={"color": "rgba(92, 45, 145, 0)"},
-                fillcolor="rgba(92, 45, 145, 0.18)",
+                fillcolor=pew_fill,
                 showlegend=True,
             ),
             row=2,
@@ -206,7 +208,22 @@ def build_plotly_profile_figure(preview: LinePreview):
         x_number = _finite_value(x_value)
         if x_number is None:
             continue
-        fig.add_vline(x=x_number, line_color=color, line_dash=dash, annotation_text=label, annotation_position="top")
+        for row, xref, yref in ((1, "x", "y domain"), (2, "x2", "y2 domain")):
+            fig.add_vline(x=x_number, line_color=color, line_dash=dash, row=row, col=1)
+            fig.add_annotation(
+                x=x_number,
+                y=0.90,
+                xref=xref,
+                yref=yref,
+                text=label,
+                showarrow=False,
+                xanchor="left",
+                yanchor="top",
+                textangle=-90,
+                font={"color": color, "size": 11},
+                bgcolor=label_bg,
+                borderpad=2,
+            )
     fig.update_layout(
         title=f"{preview.target} {preview.line} - {Path(preview.file).name}",
         hovermode="x unified",

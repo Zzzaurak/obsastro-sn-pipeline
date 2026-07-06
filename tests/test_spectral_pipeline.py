@@ -225,6 +225,7 @@ line_measurements:
         preview = build_line_preview(spec, "Halpha", half_width=520.0, smooth_window=21, edge_fraction=0.18)
         record = measurement_record_from_preview(preview, qc_flag="adopt", note="checked")
         figure = build_plotly_profile_figure(preview)
+        dark_figure = build_plotly_profile_figure(preview, dark_mode=True)
 
         self.assertEqual(record["target"], "SN2026KID")
         self.assertEqual(record["file"], "SN2026kid_bfosc_20260508.fits")
@@ -234,6 +235,22 @@ line_measurements:
         self.assertTrue(np.isfinite(record["velocity_kms"]))
         self.assertGreater(len(preview.profile["wave"]), 20)
         self.assertGreaterEqual(len(figure.data), 3)
+        annotation_text = [annotation.text for annotation in figure.layout.annotations]
+        self.assertIn("Local flux and continuum<br><br>", annotation_text)
+        self.assertIn("Continuum-normalized absorption<br><br>", annotation_text)
+        line_label_annotations = [
+            annotation for annotation in figure.layout.annotations if annotation.text in {"rest", "minimum"}
+        ]
+        self.assertEqual(len(line_label_annotations), 4)
+        for annotation in line_label_annotations:
+            self.assertLess(float(annotation.y), 0.95)
+            self.assertEqual(annotation.yanchor, "top")
+            self.assertEqual(annotation.textangle, -90)
+        light_fill = next(trace.fillcolor for trace in figure.data if trace.name == "pEW area")
+        dark_fill = next(trace.fillcolor for trace in dark_figure.data if trace.name == "pEW area")
+        self.assertEqual(light_fill, "rgba(92, 45, 145, 0.18)")
+        self.assertNotEqual(dark_fill, light_fill)
+        self.assertEqual(dark_fill, "rgba(255, 196, 87, 0.30)")
 
     def test_apply_manual_line_decisions_overrides_matching_rows(self) -> None:
         from src.spectral_pipeline import apply_manual_line_decisions

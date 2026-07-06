@@ -63,6 +63,17 @@ def _override_mtime(project_root: Path, override_path: str) -> int:
     return resolved.stat().st_mtime_ns if resolved.exists() else 0
 
 
+def _is_dark_theme() -> bool:
+    try:
+        theme = getattr(st.context, "theme", None)
+        theme_type = getattr(theme, "type", None)
+        if theme_type is None and isinstance(theme, dict):
+            theme_type = theme.get("type")
+        return str(theme_type or "").lower() == "dark"
+    except Exception:
+        return False
+
+
 def main() -> None:
     st.set_page_config(page_title="Spectral QC", layout="wide")
     st.title("Spectral QC")
@@ -147,7 +158,7 @@ def main() -> None:
         metrics[2].metric("FWHM", _format_number(preview.result.get("FWHM_A"), ".1f"), "A")
         metrics[3].metric("Depth", _format_number(preview.result.get("depth"), ".2f"))
         metrics[4].metric("Status", str(preview.result.get("status", "n/a")))
-        st.plotly_chart(build_plotly_profile_figure(preview), width="stretch")
+        st.plotly_chart(build_plotly_profile_figure(preview, dark_mode=_is_dark_theme()), width="stretch")
 
     bottom_left, bottom_right = st.columns([0.55, 0.45], gap="large")
     with bottom_left:
