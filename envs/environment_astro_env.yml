@@ -23,4 +23,6 @@ dependencies:
     - astrodash
     - NGSF==0.0.2
     - quantities<0.16  # keep numpy==1.23.5 compatible for astrodash/tensorflow
+    - plotly
+    - streamlit
     - PyQt5

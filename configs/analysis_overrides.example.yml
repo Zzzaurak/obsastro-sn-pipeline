@@ -1,0 +1,29 @@
+# Copy this file to configs/analysis_overrides.yml when you want to persist
+# manual spectral-QC choices made in the Streamlit app.
+version: 1
+
+# Optional fallback metadata. TNS catalog values remain preferred when present;
+# these values are used for missing fields or explicit type/line decisions.
+target_metadata:
+  # SN2026KID:
+  #   type: SN II
+  #   z: 0.0123
+
+# Optional target-specific line list. If omitted, the pipeline uses the
+# type-aware defaults from src.spectral_pipeline.
+target_lines:
+  # SN2026KID:
+  #   - Halpha
+  #   - FeII5169
+
+# Manual line decisions and tuning parameters. The Streamlit app writes this
+# section. The tuple target + file + line identifies a specific measurement.
+line_measurements:
+  # - target: SN2026KID
+  #   file: SN2026kid_bfosc_20260508.fits
+  #   line: Halpha
+  #   half_width: 520
+  #   smooth_window: 31
+  #   edge_fraction: 0.20
+  #   qc_flag: adopt
+  #   note: visual minimum is stable

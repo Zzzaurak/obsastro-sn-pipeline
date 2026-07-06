@@ -919,7 +919,38 @@ def build_summary(spectra: Iterable[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values(["target", "date_obs", "file"]).reset_index(drop=True)
 
 
-def measure_spectral_features(spectra: Iterable[dict]) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _line_params_for_spec(
+    spec: dict,
+    line_key: str,
+    line_param_overrides: dict[object, dict[str, object]] | None = None,
+) -> dict[str, object]:
+    params: dict[str, object] = {
+        "half_width": 420.0,
+        "smooth_window": 21,
+        "edge_fraction": 0.18,
+    }
+    overrides = line_param_overrides or {}
+    filename = Path(str(spec.get("file", ""))).name
+    for key in [line_key, (spec.get("target"), line_key), (spec.get("target"), filename, line_key)]:
+        params.update(overrides.get(key, {}))
+    params["half_width"] = float(parse_float(params.get("half_width", 420.0)))
+    params["smooth_window"] = int(parse_float(params.get("smooth_window", 21)))
+    params["edge_fraction"] = float(parse_float(params.get("edge_fraction", 0.18)))
+    return params
+
+
+def _line_keys_for_spec(spec: dict, target_lines: dict[str, list[str]] | None = None) -> list[str]:
+    target = str(spec.get("target", ""))
+    lines = (target_lines or {}).get(target)
+    return list(lines) if lines else default_lines_for_type(spec.get("type", ""))
+
+
+def measure_spectral_features(
+    spectra: Iterable[dict],
+    *,
+    target_lines: dict[str, list[str]] | None = None,
+    line_param_overrides: dict[object, dict[str, object]] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     line_rows = []
     bb_rows = []
     for spec in spectra:
@@ -935,10 +966,25 @@ def measure_spectral_features(spectra: Iterable[dict]) -> tuple[pd.DataFrame, pd
             "z": z,
         }
         bb_rows.append({**base, **bb})
-        for line_key in default_lines_for_type(spec["type"]):
+        for line_key in _line_keys_for_spec(spec, target_lines):
             if line_key not in LINE_LIBRARY:
                 continue
-            line_rows.append({**base, **measure_absorption_line(wave_rest, spec["flux"], line_key, include_systematics=True)})
+            params = _line_params_for_spec(spec, line_key, line_param_overrides)
+            line_rows.append(
+                {
+                    **base,
+                    **measure_absorption_line(
+                        wave_rest,
+                        spec["flux"],
+                        line_key,
+                        half_width=float(params["half_width"]),
+                        smooth_window=int(params["smooth_window"]),
+                        edge_fraction=float(params["edge_fraction"]),
+                        include_systematics=True,
+                    ),
+                    **params,
+                }
+            )
 
     line_df = pd.DataFrame(line_rows)
     bb_df = pd.DataFrame(bb_rows)
@@ -989,6 +1035,58 @@ def quality_flag_lines(line_df: pd.DataFrame) -> pd.DataFrame:
         out["qc_note"] = "; ".join(notes)
         rows.append(out)
     return pd.DataFrame(rows)
+
+
+def _match_key_columns(table: pd.DataFrame) -> pd.DataFrame:
+    keyed = table.copy()
+    keyed["_manual_target_key"] = keyed.get("target", pd.Series(dtype=object)).map(normalize_target_name)
+    keyed["_manual_file_key"] = keyed.get("file", pd.Series(dtype=object)).map(lambda value: Path(str(value)).name)
+    keyed["_manual_line_key"] = keyed.get("line", pd.Series(dtype=object)).map(lambda value: str(value).strip())
+    return keyed
+
+
+def apply_manual_line_decisions(line_qc: pd.DataFrame, decisions: pd.DataFrame) -> pd.DataFrame:
+    if line_qc.empty or decisions.empty:
+        return line_qc.copy()
+    out = _match_key_columns(line_qc)
+    decision_rows = _match_key_columns(decisions)
+    copy_columns = [
+        "half_width",
+        "smooth_window",
+        "edge_fraction",
+        "velocity_kms",
+        "velocity_err_kms",
+        "pEW_A",
+        "pEW_err_A",
+        "FWHM_A",
+        "FWHM_err_A",
+        "depth",
+        "fit_depth_err",
+    ]
+    for column in ["manual_qc_source", *copy_columns]:
+        if column not in out.columns:
+            out[column] = np.nan if column != "manual_qc_source" else ""
+    for _, decision in decision_rows.iterrows():
+        mask = (
+            out["_manual_target_key"].eq(decision["_manual_target_key"])
+            & out["_manual_file_key"].eq(decision["_manual_file_key"])
+            & out["_manual_line_key"].eq(decision["_manual_line_key"])
+        )
+        if not mask.any():
+            continue
+        qc_flag = str(decision.get("qc_flag", "")).strip().lower()
+        if qc_flag:
+            out.loc[mask, "qc_flag"] = qc_flag
+        note = str(decision.get("note", "")).strip()
+        manual_note = "manual override" if not note else f"manual override: {note}"
+        out.loc[mask, "qc_note"] = out.loc[mask, "qc_note"].map(
+            lambda value: manual_note if not str(value or "").strip() else f"{value}; {manual_note}"
+        )
+        out.loc[mask, "manual_qc_source"] = "configs/analysis_overrides.yml"
+        for column in copy_columns:
+            if column in decision and pd.notna(decision[column]):
+                out.loc[mask, column] = decision[column]
+    return out.drop(columns=[col for col in out.columns if col.startswith("_manual_")])
 
 
 def measure_host_lines(spectra: Iterable[dict]) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -1337,17 +1435,50 @@ def write_markdown_summary(target_status: pd.DataFrame, output_dir: Path) -> Pat
     return path
 
 
-def build_all(project_root: Path | str = ".", output_dir: Path | str | None = None) -> dict[str, Path | list[Path]]:
+def build_all(
+    project_root: Path | str = ".",
+    output_dir: Path | str | None = None,
+    *,
+    overrides_path: Path | str | None = None,
+    use_overrides: bool = True,
+) -> dict[str, Path | list[Path]]:
     root = Path(project_root).resolve()
     out_dir = Path(output_dir).resolve() if output_dir is not None else root / "output" / "analysis_pipeline"
     fig_dir = out_dir / "figures"
     out_dir.mkdir(parents=True, exist_ok=True)
     fig_dir.mkdir(parents=True, exist_ok=True)
 
-    spectra, skipped = load_spectra(root)
+    overrides: dict[str, object] = {}
+    target_overrides: dict[str, dict[str, object]] = {}
+    target_lines: dict[str, list[str]] = {}
+    line_param_overrides: dict[object, dict[str, object]] = {}
+    line_decisions = pd.DataFrame()
+    if use_overrides:
+        from src.analysis_overrides import (
+            DEFAULT_OVERRIDE_PATH,
+            line_decision_table,
+            load_analysis_overrides,
+            overrides_to_line_param_dict,
+        )
+
+        resolved_overrides = Path(overrides_path) if overrides_path is not None else root / DEFAULT_OVERRIDE_PATH
+        if not resolved_overrides.is_absolute():
+            resolved_overrides = root / resolved_overrides
+        overrides = load_analysis_overrides(resolved_overrides)
+        target_overrides = dict(overrides.get("target_metadata", {}))
+        target_lines = dict(overrides.get("target_lines", {}))
+        line_param_overrides = overrides_to_line_param_dict(overrides)
+        line_decisions = line_decision_table(overrides)
+
+    spectra, skipped = load_spectra(root, target_overrides=target_overrides)
     summary = build_summary(spectra)
-    line_df, bb_df = measure_spectral_features(spectra)
+    line_df, bb_df = measure_spectral_features(
+        spectra,
+        target_lines=target_lines,
+        line_param_overrides=line_param_overrides,
+    )
     line_qc = quality_flag_lines(line_df)
+    line_qc = apply_manual_line_decisions(line_qc, line_decisions)
     host_lines, host_summary = measure_host_lines(spectra)
     target_status = build_target_status(summary, line_qc, host_summary)
 

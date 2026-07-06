@@ -160,6 +160,123 @@ class SpectralPipelineLiteraturePolicyTests(unittest.TestCase):
         self.assertEqual(summary.loc[0, "detected_lines"], "Halpha")
         self.assertTrue(math.isnan(float(summary.loc[0, "balmer_decrement_Ha_Hb"])))
 
+    def test_analysis_overrides_round_trip_and_convert_line_params(self) -> None:
+        from src.analysis_overrides import (
+            load_analysis_overrides,
+            overrides_to_line_param_dict,
+            save_analysis_overrides,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "analysis_overrides.yml"
+            path.write_text(
+                """
+version: 1
+target_metadata:
+  SN2026KID:
+    type: SN II
+target_lines:
+  SN2026KID:
+    - Halpha
+    - FeII5169
+line_measurements:
+  - target: SN2026KID
+    file: SN2026kid_bfosc_20260508.fits
+    line: Halpha
+    half_width: 520
+    smooth_window: 31
+    edge_fraction: 0.20
+    qc_flag: adopt
+    note: visual minimum is stable
+""",
+                encoding="utf-8",
+            )
+
+            overrides = load_analysis_overrides(path)
+            save_analysis_overrides(overrides, path)
+            reloaded = load_analysis_overrides(path)
+
+        self.assertEqual(reloaded["target_metadata"]["SN2026KID"]["type"], "SN II")
+        self.assertEqual(reloaded["target_lines"]["SN2026KID"], ["Halpha", "FeII5169"])
+        params = overrides_to_line_param_dict(reloaded)
+        self.assertEqual(
+            params[("SN2026KID", "SN2026kid_bfosc_20260508.fits", "Halpha")],
+            {"half_width": 520.0, "smooth_window": 31, "edge_fraction": 0.20},
+        )
+
+    def test_qc_service_builds_preview_plot_and_decision_record(self) -> None:
+        from src.spectral_qc_service import (
+            build_line_preview,
+            build_plotly_profile_figure,
+            measurement_record_from_preview,
+        )
+
+        wave, flux = absorption_spectrum(6562.8, 6310.0, depth=0.25, width=70.0)
+        spec = {
+            "target": "SN2026KID",
+            "file": "data/SN2026kid/SN2026kid_bfosc_20260508.fits",
+            "date_obs": pd.Timestamp("2026-05-08"),
+            "wave": wave,
+            "flux": flux,
+            "z": 0.0,
+            "type": "SN II",
+        }
+
+        preview = build_line_preview(spec, "Halpha", half_width=520.0, smooth_window=21, edge_fraction=0.18)
+        record = measurement_record_from_preview(preview, qc_flag="adopt", note="checked")
+        figure = build_plotly_profile_figure(preview)
+
+        self.assertEqual(record["target"], "SN2026KID")
+        self.assertEqual(record["file"], "SN2026kid_bfosc_20260508.fits")
+        self.assertEqual(record["line"], "Halpha")
+        self.assertEqual(record["qc_flag"], "adopt")
+        self.assertEqual(record["note"], "checked")
+        self.assertTrue(np.isfinite(record["velocity_kms"]))
+        self.assertGreater(len(preview.profile["wave"]), 20)
+        self.assertGreaterEqual(len(figure.data), 3)
+
+    def test_apply_manual_line_decisions_overrides_matching_rows(self) -> None:
+        from src.spectral_pipeline import apply_manual_line_decisions
+
+        line_qc = pd.DataFrame(
+            [
+                {
+                    "target": "SN2026KID",
+                    "file": "data/SN2026kid/SN2026kid_bfosc_20260508.fits",
+                    "line": "Halpha",
+                    "status": "ok",
+                    "qc_flag": "check",
+                    "qc_note": "secondary line",
+                    "velocity_kms": 8500.0,
+                    "pEW_A": 30.0,
+                    "FWHM_A": 100.0,
+                    "depth": 0.2,
+                }
+            ]
+        )
+        decisions = pd.DataFrame(
+            [
+                {
+                    "target": "SN2026KID",
+                    "file": "SN2026kid_bfosc_20260508.fits",
+                    "line": "Halpha",
+                    "qc_flag": "adopt",
+                    "note": "checked in Streamlit",
+                    "half_width": 520.0,
+                    "smooth_window": 31,
+                    "edge_fraction": 0.2,
+                    "velocity_kms": 9100.0,
+                }
+            ]
+        )
+
+        out = apply_manual_line_decisions(line_qc, decisions)
+
+        self.assertEqual(out.loc[0, "qc_flag"], "adopt")
+        self.assertIn("manual override: checked in Streamlit", out.loc[0, "qc_note"])
+        self.assertEqual(float(out.loc[0, "velocity_kms"]), 9100.0)
+        self.assertEqual(float(out.loc[0, "half_width"]), 520.0)
+
 
 if __name__ == "__main__":
     unittest.main()

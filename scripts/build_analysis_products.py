@@ -21,11 +21,27 @@ def main() -> None:
         default=None,
         help="Output directory; defaults to output/analysis_pipeline under the project root",
     )
+    parser.add_argument(
+        "--overrides",
+        default=None,
+        help="Manual analysis override YAML; defaults to configs/analysis_overrides.yml when present",
+    )
+    parser.add_argument(
+        "--no-overrides",
+        action="store_true",
+        help="ignore manual analysis overrides and rebuild from automatic measurements only",
+    )
     args = parser.parse_args()
 
     project_root = Path(args.project_root).resolve()
     output_dir = Path(args.output_dir).resolve() if args.output_dir else None
-    paths = build_all(project_root=project_root, output_dir=output_dir)
+    overrides_path = Path(args.overrides).resolve() if args.overrides else None
+    paths = build_all(
+        project_root=project_root,
+        output_dir=output_dir,
+        overrides_path=overrides_path,
+        use_overrides=not args.no_overrides,
+    )
 
     print("Generated analysis products:")
     for key, value in paths.items():
