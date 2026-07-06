@@ -43,7 +43,7 @@ __pycache__/
 
 # others
 paper/
-P2Rp*
+P2R*
 ppt/*
 !ppt/*.tex
 docs/
