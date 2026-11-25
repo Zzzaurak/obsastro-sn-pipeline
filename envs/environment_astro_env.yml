@@ -1,7 +1,6 @@
 name: astro_env
 channels:
   - conda-forge
-  - defaults
 dependencies:
   - python=3.10
   - numpy=1.23.5
@@ -19,7 +18,10 @@ dependencies:
     - numpy==1.23.5    # <=1.23.5 required by astrodash; TF<2.16 also needs <1.24
     - astropy>=5.0
     - astroquery>=0.4
-    - "tensorflow[and-cuda]==2.15.1"
+    # CUDA wheels are Linux/NVIDIA-only.  Plain TensorFlow provides the
+    # native Apple Silicon wheel on macOS.
+    - "tensorflow[and-cuda]==2.15.1; platform_system == 'Linux'"
+    - "tensorflow==2.15.1; platform_system != 'Linux'"
     - astrodash
     - NGSF==0.0.2
     - quantities<0.16  # keep numpy==1.23.5 compatible for astrodash/tensorflow
