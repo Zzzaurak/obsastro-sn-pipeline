@@ -412,3 +412,9 @@ python scripts/build_analysis_products.py
 - Use relative paths for `atom_data` in TARDIS YAML — prefer absolute path resolved from project root
 - Overwrite baseline TARDIS tuning runs for exploratory experiments; use `--run-label` unless intentionally replacing the baseline.
 - Use `--adopt-best` solely from the numeric score without inspecting the comparison PNG and checking whether a final-packet rerun preserves the improvement.
+
+## Git Version Control
+
+- This repository is managed with Git on branch `main`.
+- Keep `.env`, `output/`, `data/`, and large downloaded catalogs/spectra ignored via `.gitignore`.
+- Before committing changes on `main`, review `git status` and `git diff`, verify relevant pipeline scripts/tests, and commit cohesive updates without credentials.
